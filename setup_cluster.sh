@@ -10,7 +10,10 @@ set -e
 
 # ------------------------------- settings -------------------------------------
 
-AIZYMES=True
+# AIzymes needs access to the private AIzymes_dev repository. Workshop students
+# do not have it, so the clone would fail and take the whole script with it.
+# Override from the command line:  AIZYMES=False bash setup_cluster.sh
+AIZYMES=${AIZYMES:-True}
 ENV_NAME=py311
 
 # torch wheels for Viper, matched to the ROCm on the machine
@@ -32,6 +35,15 @@ fi
 
 echo "Cluster: $CLUSTER"
 
+# Asked up front. The installs below take a while, and a failure in any of them
+# should not cost the question as well.
+read -p "Jupyter port ($PORT_MIN-$PORT_MAX): " PORT
+
+if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( PORT < PORT_MIN || PORT > PORT_MAX )); then
+    echo "Not a usable port: $PORT"
+    exit 1
+fi
+
 # ------------------------------- permissions ----------------------------------
 
 if getfacl -cp /u/$USER | grep -q '^default:group::r'; then
@@ -40,7 +52,12 @@ else
     # make all files in home and ptmp readable for the group
     setfacl -R -m u::rwX,g::rX,o::--- /{u,ptmp}/$USER
     find /{u,ptmp}/$USER -type d -exec setfacl -d -m u::rwx,g::rx,o::--- {} +
-    setfacl -b -k ~/.ssh ~/.gnupg; chmod -R go= ~/.ssh ~/.gnupg
+    # only the ones that exist, a fresh account usually has no ~/.gnupg
+    for d in ~/.ssh ~/.gnupg; do
+        [[ -e "$d" ]] || continue
+        setfacl -b -k "$d"
+        chmod -R go= "$d"
+    done
     echo "Permissions changed"
 fi
 
@@ -96,21 +113,53 @@ fi
 
 # -------------------------------- jupyter.sh ----------------------------------
 
-read -p "Jupyter port ($PORT_MIN-$PORT_MAX): " PORT
-
-if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( PORT < PORT_MIN || PORT > PORT_MAX )); then
-    echo "Not a usable port: $PORT"
-    exit 1
-fi
-
+# --port-retries=0: without it jupyter quietly moves to the next free port when
+# $PORT is taken, and the tunnel then points at nothing.
 cat > ~/jupyter.sh <<EOF
 #!/usr/bin/env bash
 
-jupyter lab --no-browser --port=$PORT
+jupyter lab --no-browser --port=$PORT --port-retries=0
 EOF
 
 chmod +x ~/jupyter.sh
 echo "Wrote ~/jupyter.sh on port $PORT"
+
+# ----------------------------- sbatch_jupyter.sh ------------------------------
+
+# Same thing on a GPU node instead of the login node. The quoted \$ are left for
+# the job to expand, everything unquoted is baked in now.
+cat > ~/sbatch_jupyter.sh <<EOF
+#!/usr/bin/env bash
+#SBATCH --job-name=Jupyter
+$(printf '%s\n' "${SBATCH_GPU[@]}")
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time=05:00:00
+#SBATCH --output=_jupyter_%j.log
+#SBATCH --error=_jupyter_%j.log
+
+cd "\$HOME" || exit 1
+
+# Not "source ~/.bashrc": a batch job is not interactive, and the usual guard at
+# the top of .bashrc returns before reaching the lines this script appended.
+module load $PYTHON_MODULE
+eval "\$(conda shell.bash hook)"
+conda activate $ENV_NAME
+
+echo "========================================================================"
+echo " node \$(hostname)   port $PORT"
+echo ""
+echo " On your own computer:"
+echo "   ssh -J \$USER@gate1.mpcdf.mpg.de -L $PORT:\$(hostname):$PORT \$USER@$CLUSTER.mpcdf.mpg.de"
+echo ""
+echo " Then open the 127.0.0.1:$PORT link printed below."
+echo "========================================================================"
+
+jupyter lab --no-browser --ip=0.0.0.0 --port=$PORT --port-retries=0
+EOF
+
+chmod +x ~/sbatch_jupyter.sh
+echo "Wrote ~/sbatch_jupyter.sh on port $PORT"
 
 # -------------------------------- bashrc --------------------------------------
 
@@ -131,4 +180,9 @@ done
 
 # --------------------------------- finish -------------------------------------
 
-source ~/.bashrc
+# Sourcing .bashrc here would only change this script's own shell, which is
+# about to exit. The user has to do it in theirs.
+echo ""
+echo "Done. Now run:  source ~/.bashrc"
+echo "  login node : ~/jupyter.sh"
+echo "  GPU node   : sbatch ~/sbatch_jupyter.sh   then read _jupyter_<jobid>.log"
