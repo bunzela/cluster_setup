@@ -14,6 +14,9 @@ set -e
 # do not have it, so the clone would fail and take the whole script with it.
 # Override from the command line:  AIZYMES=False bash setup_cluster.sh
 AIZYMES=${AIZYMES:-True}
+# Boltz has its own conda env and needs no private repository.
+# Override from the command line:  BOLTZ=False bash setup_cluster.sh
+BOLTZ=${BOLTZ:-True}
 ENV_NAME=py311
 
 # torch wheels for Viper, matched to the ROCm on the machine
@@ -28,7 +31,7 @@ USER=$(id -un)
 
 CLUSTER=$(scontrol show config | grep ClusterName | awk '{print $3}')
 
-if [[ "$CLUSTER" != "raven" && "$CLUSTER" != "viper" ]]; then
+if [[ "$CLUSTER" != "raven" && "$CLUSTER" != "viper" && "$CLUSTER" != "emmy" ]]; then
     echo "Unsupported cluster: $CLUSTER"
     exit 1
 fi
@@ -46,7 +49,10 @@ fi
 
 # ------------------------------- permissions ----------------------------------
 
-if getfacl -cp /u/$USER | grep -q '^default:group::r'; then
+# /u and /ptmp are MPCDF paths
+if [[ "$CLUSTER" == "emmy" ]]; then
+    echo "Permissions left as they are on $CLUSTER"
+elif getfacl -cp /u/$USER | grep -q '^default:group::r'; then
     echo "Permissions already set, nothing changed"
 else
     # make all files in home and ptmp readable for the group
@@ -86,17 +92,21 @@ conda activate $ENV_NAME
 
 # torch goes first, so that fair-esm and friends find it already satisfied
 # instead of pulling a CUDA build from PyPI
-if [[ "$CLUSTER" == "raven" ]]; then
-    # Nvidia A100, the default wheels are CUDA builds
-    pip install torch torchvision
-else
+if [[ "$CLUSTER" == "viper" ]]; then
     # AMD MI300A, CUDA wheels would install and then ignore the GPU
     pip install torch torchvision --index-url $ROCM_INDEX
+else
+    # Nvidia A100 on Raven and SCC, the default wheels are CUDA builds
+    pip install torch torchvision
 fi
 
 # Both tools skip whatever is already present, so this also repairs an
 # environment left half-installed by an interrupted run.
 # conda first, then pip, so conda does not overwrite pip-installed files
+# SCC has no Amber module, so AmberTools (tleap, sander, cpptraj) comes from conda-forge
+if [[ "$CLUSTER" == "emmy" ]]; then
+    conda install -c conda-forge ambertools -y
+fi
 conda install -c conda-forge mdtraj mdanalysis libnetcdf scikit-learn -y
 pip install rdkit notebook ipywidgets pytraj umap-learn fair-esm transformers ipykernel \
             jupyterlab jupyter_server
@@ -109,6 +119,14 @@ if [[ "$AIZYMES" == "True" ]]; then
     source "$(dirname "$0")/aizymes.sh"
 else
     echo "AIZYMES is $AIZYMES, skipping AIzymes setup"
+fi
+
+# ---------------------------------- boltz --------------------------------------
+
+if [[ "$BOLTZ" == "True" ]]; then
+    source "$(dirname "$0")/boltz.sh"
+else
+    echo "BOLTZ is $BOLTZ, skipping Boltz setup"
 fi
 
 # -------------------------------- jupyter.sh ----------------------------------
