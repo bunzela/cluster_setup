@@ -36,6 +36,11 @@ if [[ "$CLUSTER" == "viper" ]]; then
     pip install torch torchvision --index-url $ROCM_INDEX
 fi
 
-pip install -U "$BOLTZ_SPEC"
+if [[ "$CLUSTER" == "viper" ]]; then
+    pip install -U "$BOLTZ_SPEC"
+else
+    # torch 2.16 dropped torch.jit.script, which the cuequivariance kernels of boltz[cuda] still use
+    pip install -U "$BOLTZ_SPEC" "torch<2.16"
+fi
 
 conda activate $ENV_NAME
