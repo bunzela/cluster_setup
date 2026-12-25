@@ -6,7 +6,7 @@
 
 BOLTZ_ENV=boltz
 
-if conda env list | grep -qw "$BOLTZ_ENV"; then
+if conda env list | awk '{print $1}' | grep -qx "$BOLTZ_ENV"; then
     echo "Boltz already installed: conda env $BOLTZ_ENV, skipping"
     return
 fi

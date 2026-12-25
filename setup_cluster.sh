@@ -81,7 +81,7 @@ source "$(dirname "$0")/$CLUSTER.sh"
 # conda init is not allowed on MPCDF systems, the shell hook replaces it
 eval "$(conda shell.bash hook)"
 
-if conda env list | grep -qw "$ENV_NAME"; then
+if conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
     echo "Conda env already there: $ENV_NAME"
 else
     conda create -n $ENV_NAME python=3.11 -y
@@ -113,6 +113,11 @@ pip install rdkit notebook ipywidgets pytraj umap-learn fair-esm transformers ip
 
 python -m ipykernel install --user --name $ENV_NAME --display-name "Python ($ENV_NAME)"
 
+# The AI controller's ESM model, into the HuggingFace cache in home.
+# Compute nodes have no network, so it has to be fetched here on the login node.
+python -c "from transformers import EsmTokenizer, EsmModel; m = 'facebook/esm2_t6_8M_UR50D'; EsmTokenizer.from_pretrained(m); EsmModel.from_pretrained(m)"
+echo "ESM model cached"
+
 # --------------------------------- aizymes -------------------------------------
 
 if [[ "$AIZYMES" == "True" ]]; then
@@ -125,6 +130,11 @@ fi
 
 if [[ "$BOLTZ" == "True" ]]; then
     source "$(dirname "$0")/boltz.sh"
+    # Boltz weights and CCD into ~/.boltz, also when the env was already there.
+    # Compute nodes have no network, so they have to be fetched here on the login node.
+    # Agg in case this runs from a Jupyter terminal, whose inline backend the boltz env lacks.
+    MPLBACKEND=Agg conda run -n $BOLTZ_ENV python -c "from pathlib import Path; from boltz.main import download_boltz2; c = Path('~/.boltz').expanduser(); c.mkdir(exist_ok=True); download_boltz2(c)"
+    echo "Boltz weights cached in ~/.boltz"
 else
     echo "BOLTZ is $BOLTZ, skipping Boltz setup"
 fi
