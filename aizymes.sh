@@ -8,29 +8,30 @@ AIZYMES_REPO=https://github.com/bunzela/AIzymes_dev.git
 AIZYMES_BRANCH=AIzymes_dev_2025
 AIZYMES_DIR=$HOME/bin/AIzymes_dev
 
-if [[ -d $AIZYMES_DIR ]]; then
-    echo "AIzymes already installed: $AIZYMES_DIR, skipping"
-    return
-fi
-
 # ------------------------------ the repository ---------------------------------
 
-# stores the PAT in plain text in ~/.git-credentials, so create that file
-# locked down before git writes a token into it, home is group readable
-touch ~/.git-credentials
-chmod go= ~/.git-credentials
+# the packages below are installed either way, so a new env next to an
+# existing clone still gets them
+if [[ -d $AIZYMES_DIR ]]; then
+    echo "AIzymes already cloned: $AIZYMES_DIR, skipping the clone"
+else
+    # stores the PAT in plain text in ~/.git-credentials, so create that file
+    # locked down before git writes a token into it, home is group readable
+    touch ~/.git-credentials
+    chmod go= ~/.git-credentials
 
-git config --global credential.helper store
+    git config --global credential.helper store
 
-echo "Cloning AIzymes, give your GitHub username and a PAT as the password"
-git clone -b $AIZYMES_BRANCH $AIZYMES_REPO $AIZYMES_DIR
+    echo "Cloning AIzymes, give your GitHub username and a PAT as the password"
+    git clone -b $AIZYMES_BRANCH $AIZYMES_REPO $AIZYMES_DIR
+fi
 
 # -------------------------------- packages -------------------------------------
 
 conda install -c conda-forge bioconda::mmseqs2 openbabel -y
 
 pip install pandas biopython matplotlib ipywidgets bqplot py3Dmol gemmi mdtraj \
-            prody ml_collections tree dm-tree rdkit nbstripout cloudpickle polars \
+            prody ml_collections dm-tree rdkit nbstripout cloudpickle polars \
             "lightning[extra]"
 
 # separate, -U would otherwise upgrade everything beside it
